@@ -17,7 +17,7 @@ Type to assist with dynamically tuning the chemical potential
 # Fields
 
 - `n₀::T`: Target filling as intensive value ``\langle n \rangle = n_0``.
-- `N₀::T`: Target filling as exensive quantity ``\langle N \rangle = N_0 = V \cdot n_0``.
+- `N₀::T`: Target filling as extensive quantity ``\langle N \rangle = N_0 = V \cdot n_0``.
 - `β::T`: Inverse temperature.
 - `V::Int`: System size.
 - `u₀::T`: Intensive energy scale.
@@ -42,7 +42,7 @@ mutable struct MuTunerLogger{T<:AbstractFloat, S<:Number}
     "Target filling as intensive value."
     n₀::T
 
-    "Target filling as exensive quantity."
+    "Target filling as extensive quantity."
     N₀::T
 
     "Inverse temperature."
@@ -352,7 +352,7 @@ function _update!(μtuner::MuTunerLogger{T,S}, t::Int) where {T<:AbstractFloat, 
 
     # update forgetful variance of based on ⟨N²⟩-⟨N⟩², accounting for
     # the average sign and reweighting ⟨O⟩=⟨s⋅O⟩/⟨s⟩
-    if abs(s_bar) < 1e-8 # bit of an arbitary definition for ⟨s⟩ ≈ 0, but good enough...
+    if abs(s_bar) < 1e-8 # bit of an arbitrary definition for ⟨s⟩ ≈ 0, but good enough...
         N_var = T(Inf)
     else
         N_var = real(N²_bar/s_bar - (N_bar/s_bar)^2)
@@ -362,7 +362,7 @@ function _update!(μtuner::MuTunerLogger{T,S}, t::Int) where {T<:AbstractFloat, 
     κ_fluc = β * N_var
 
     # get lower bound for κ
-    κ_min = α/sqrt(t+1)
+    κ_min = (abs(s_bar) < 1e-8) ? T(Inf) : α/(sqrt(t+1) * abs(s_bar))
 
     # get upper bound for κ
     if iszero(t) || iszero(μ_var) || (N_var / μ_var) < 0
@@ -425,7 +425,7 @@ update_forgetful_mean(; x, x̄ₜ, c) = update_forgetful_mean(x, x̄ₜ, c)
 """
     update_forgetful_var(x::AbstractVector{T}, V̄ₜ::T, x̄ₜ₊₁::T, x̄ₜ::T, c::E) where {T<:Number, E<:AbstractFloat}
 
-Given the previous value for the forgetful variance `V̄ₜ` and foregetul mean `x̄ₜ`,
+Given the previous value for the forgetful variance `V̄ₜ` and forgetful mean `x̄ₜ`,
 and the updated value for the forgetful mean `x̄ₜ₊₁`, calculate the updated
 value `V̄ₜ₊₁`, assuming that `x[end] = xₜ₊₁` has already been appended to `x`.
 The oldest `c` fraction of values is discarded when calculating the forgetful variance.
@@ -466,7 +466,7 @@ update_forgetful_var(; x, V̄ₜ, x̄ₜ₊₁, x̄ₜ, c) = update_forgetful_va
 @doc raw"""
     update_forgetful_mv(x::AbstractVector{T}, V̄ₜ::T, x̄ₜ::T, c::E) where {T<:Number, E<:AbstractFloat}
 
-Given the previous value of the forgetful variance `V̄ₜ` and foregetul mean `x̄ₜ`, calculate their updated
+Given the previous value of the forgetful variance `V̄ₜ` and forgetful mean `x̄ₜ`, calculate their updated
 values `V̄ₜ₊₁` and `x̄ₜ₊₁`, assuming that `x[end] = xₜ₊₁` has already been appended to `x`.
 The oldest `c` fraction of values is discarded when calculating the forgetful mean and variance.
 """
