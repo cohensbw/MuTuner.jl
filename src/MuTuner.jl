@@ -2,7 +2,7 @@ module MuTuner
 
 using Printf
 
-export MuTunerLogger, update!, save, replay
+export MuTunerLogger, update!, save, save_hdf5, replay
 export init_mutunerlogger
 export update_forgetful_mean
 export update_forgetful_var
@@ -101,7 +101,7 @@ mutable struct MuTunerLogger{T<:AbstractFloat, S<:Number}
 end
 
 @doc raw"""
-    MuTunerLogger(n₀::T, β::T, V::Int, u₀::T=1.0, μ₀::T=0.0, c::T=0.5,
+    MuTunerLogger(n₀::T, β::T, V::Int, u₀::T=one(T), μ₀::T=zero(T), c::T=T(0.5),
                   s::S=zero(T)) where {T<:AbstractFloat, S<:Number}
 
 Constructs an instance of [`MuTunerLogger`](@ref).
@@ -110,12 +110,12 @@ Constructs an instance of [`MuTunerLogger`](@ref).
 - `n₀::T`: Target particle density ``\langle n \rangle``.
 - `β::T`: Inverse temperature.
 - `V::Int`: System size.
-- `u₀::T=1.0`: Characteristic intensive energy scale.
-- `μ₀::T=0.0`: Initial guess for chemical potential.
-- `c::T=0.5`: Fraction of history to discard when calculating forgetful averages and variances.
+- `u₀::T=one(T)`: Characteristic intensive energy scale.
+- `μ₀::T=zero(T)`: Initial guess for chemical potential.
+- `c::T=T(0.5)`: Fraction of history to discard when calculating forgetful averages and variances.
 - `s::S=zero(T)`: An example of the sign, to determine whether the type of the sign if real or complex.
 """
-function MuTunerLogger(n₀::T, β::T, V::Int, u₀::T=1.0, μ₀::T=0.0, c::T=0.5, s::S=zero(T)) where {T<:AbstractFloat, S<:Number}
+function MuTunerLogger(n₀::T, β::T, V::Int, u₀::T=one(n₀), μ₀::T=zero(n₀), c::T=oftype(n₀, 0.5), s::S=zero(n₀)) where {T<:AbstractFloat, S<:Number}
 
     @assert 0.0 <= c < 1.0
     @assert V > 0
@@ -139,69 +139,122 @@ function MuTunerLogger(n₀::T, β::T, V::Int, u₀::T=1.0, μ₀::T=0.0, c::T=0
     return MuTunerLogger(n₀, N₀, β, V, u₀, α, c, μ_tp1, μ_bar, μ_var, N_bar, N_var, s_bar, s_var, N²_bar, κ_bar, μ_traj, N_traj, s_traj, N²_traj)
 end
 
-MuTunerLogger(; n₀, β, V, u₀=1.0, μ₀=0.0, c=0.5, s=1.0) = MuTunerLogger(n₀, β, V, u₀, μ₀, c, s)
+MuTunerLogger(; n₀, β, V, u₀=one(n₀), μ₀=zero(n₀), c=oftype(n₀, 0.5), s=zero(n₀)) = MuTunerLogger(n₀, β, V, u₀, μ₀, c, s)
 
 
 @doc raw"""
     init_mutunerlogger(;
         # KEYWORD ARGUMENTS
-        target_density::T,
-        inverse_temperature::T,
+        target_density::Real,
+        inverse_temperature::Real,
         system_size::Int,
-        intensive_energy_scale::T = 1.0,
-        initial_chemical_potential::T = 0.0,
-        memory_fraction::T = 0.5,
+        intensive_energy_scale::Real = 1,
+        initial_chemical_potential::Real = 0,
+        memory_fraction::Real = 1//2,
         complex_sign_problem::Bool = false,
-    ) where {T<:AbstractFloat}
+    )
 
 Initializes a [`MuTunerLogger`](@ref) instance with the given parameters.
 
+All real-valued arguments are promoted to a common floating-point type `T`, which
+is the floating-point type used by the returned [`MuTunerLogger{T}`](@ref MuTunerLogger).
+For example, passing only `Float32` values gives a `MuTunerLogger{Float32}`, and passing
+integers gives a `MuTunerLogger{Float64}`.
+
 # Keyword Arguments
 
-- `target_density::T`: Target particle density ``\langle n \rangle``.
-- `inverse_temperature::T`: Inverse temperature ``\beta``.
+- `target_density::Real`: Target particle density ``\langle n \rangle``.
+- `inverse_temperature::Real`: Inverse temperature ``\beta``.
 - `system_size::Int`: System size ``V``.
-- `intensive_energy_scale::T = 1.0`: Characteristic intensive energy scale ``u_0``.
-- `initial_chemical_potential::T = 0.0`: Initial guess for chemical potential ``\mu``.
-- `memory_fraction::T = 0.5`: Fraction of measurement history that is retained and used when calculating forgetful averages and variances.
+- `intensive_energy_scale::Real = 1`: Characteristic intensive energy scale ``u_0``.
+- `initial_chemical_potential::Real = 0`: Initial guess for chemical potential ``\mu``.
+- `memory_fraction::Real = 1//2`: Fraction of measurement history that is retained and used when calculating forgetful averages and variances.
 - `complex_sign_problem::Bool = false`: If true, then the Monte Carlo simulation suffers from a complex sign problem wherein the Monte Carlo weights are complex.
 """
 function init_mutunerlogger(;
     # KEYWORD ARGUMENTS
-    target_density::T,
-    inverse_temperature::T,
+    target_density::Real,
+    inverse_temperature::Real,
     system_size::Int,
-    intensive_energy_scale::T = 1.0,
-    initial_chemical_potential::T = 0.0,
-    memory_fraction::T = 0.5,
+    intensive_energy_scale::Real = 1,
+    initial_chemical_potential::Real = 0,
+    memory_fraction::Real = 1//2,
     complex_sign_problem::Bool = false
-) where {T<:AbstractFloat}
+)
 
-    @assert 0.0 < memory_fraction ≤ 1.0
+    @assert 0 < memory_fraction ≤ 1
+    # promote all real-valued arguments to a common floating-point type
+    T = float(promote_type(
+        typeof(target_density), typeof(inverse_temperature), typeof(intensive_energy_scale),
+        typeof(initial_chemical_potential), typeof(memory_fraction)
+    ))
     return MuTunerLogger(
-        target_density,
-        inverse_temperature,
+        T(target_density),
+        T(inverse_temperature),
         system_size,
-        intensive_energy_scale,
-        initial_chemical_potential,
-        1 - memory_fraction,
+        T(intensive_energy_scale),
+        T(initial_chemical_potential),
+        T(1 - memory_fraction),
         complex_sign_problem ? zero(Complex{T}) : zero(T),
     )
 end
 
 
+# Copy the scalar state into a new logger; the trajectory vectors are shared,
+# which is safe because _update! only reads them.
+_scratch_copy(μtuner::MuTunerLogger) =
+    typeof(μtuner)((getfield(μtuner, f) for f in fieldnames(typeof(μtuner)))...)
+
+
 @doc raw"""
-    save(μtuner::MuTunerLogger{T,S}, filename::String, filepath::String = "")
+    save(μtuner::MuTunerLogger{T,S}, filename::String, filepath::String = "";
+         value_format::String = "%.4e", delimiter::Union{AbstractString,AbstractChar} = ' ')
 
 Replay the chemical potential tuner to its current state, writing the time series of
-relevant values to a space-delimited CSV file.
+relevant values to a delimited text (CSV) file.
+
+The time step is written as an integer, and every other value is written using the
+[`Printf`](https://docs.julialang.org/en/v1/stdlib/Printf/) format specifier `value_format`.
+The default `"%.4e"` gives five significant digits in scientific notation.
+`value_format` must contain exactly one floating-point conversion (`%e`, `%f`, `%g` or `%a`);
+an integer conversion such as `"%d"` is accepted but silently rounds every value.
+
+Columns are separated by `delimiter`, which defaults to a single space. Use `','` for a
+comma-separated file or `'\t'` for a tab-separated file. The delimiter must not be empty,
+and should not contain characters that can appear in a formatted number (digits, `.`,
+`-`, `+`, `e`), or the file cannot be parsed reliably.
 """
-function save(μtuner::MuTunerLogger{T,S}, filename::String, filepath::String = "") where {T<:AbstractFloat, S<:Number}
+function save(
+    μtuner_in::MuTunerLogger{T,S}, filename::String, filepath::String = "";
+    value_format::String = "%.4e",
+    delimiter::Union{AbstractString,AbstractChar} = ' '
+) where {T<:AbstractFloat, S<:Number}
+
+    # check value_format contains exactly one conversion specifier before the file is opened
+    try
+        Printf.format(Printf.Format(value_format), one(T))
+    catch e
+        throw(ArgumentError("value_format must contain exactly one numeric format specifier, e.g. \"%.4e\"; got $(repr(value_format))"))
+    end
+    # check the delimiter is not empty before the file is opened
+    delim = string(delimiter)
+    isempty(delim) && throw(ArgumentError("delimiter must not be empty"))
+    # time step followed by 18 values, all formatted according to value_format;
+    # any '%' in the delimiter is escaped so Printf writes it literally
+    delim_fmt  = replace(delim, "%" => "%%")
+    row_format = Printf.Format("%d" * (delim_fmt * value_format)^18 * "\n")
+    # column names for the file header
+    header = ("t", "mu", "N", "Nsqrd", "sign_real", "sign_imag", "mu_bar", "mu_var", "N_bar", "N_var",
+              "Nsqrd_bar", "kappa_bar", "kappa_fluc", "kappa_min", "kappa_max",
+              "sign_bar_real", "sign_bar_imag", "sign_var_real", "sign_var_imag")
+
+    # work on a scratch copy so μtuner_in is never mutated, even if an error occurs
+    μtuner = _scratch_copy(μtuner_in)
 
     # write csv file
     open(joinpath(filepath,filename), "w") do fout
         # write file header
-        write(fout, "t mu N Nsqrd sign_real sign_imag mu_bar mu_var N_bar N_var Nsqrd_bar kappa_bar kappa_fluc kappa_min kappa_max sign_bar_real sign_bar_imag sign_var_real sign_var_imag\n")
+        write(fout, join(header, delim), "\n")
         # get current of time-steps
         t_max = length(μtuner.μ_traj) - 1
         # iterate over time steps
@@ -210,7 +263,7 @@ function save(μtuner::MuTunerLogger{T,S}, filename::String, filepath::String = 
             (μ_tp1, μtuner.μ_bar, μtuner.μ_var, μtuner.N_bar, μtuner.N_var, μtuner.s_bar, μtuner.s_var,
             μtuner.N²_bar, μtuner.κ_bar, κ_fluc, κ_min, κ_max) = _update!(μtuner, t)
             # write data to file
-            @printf(fout, "%d %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f\n",
+            Printf.format(fout, row_format,
                     t, real(μtuner.μ_traj[t+1]), real(μtuner.N_traj[t+1]), real(μtuner.N²_traj[t+1]), real(μtuner.s_traj[t+1]), imag(μtuner.s_traj[t+1]),
                     real(μtuner.μ_bar), real(μtuner.μ_var), real(μtuner.N_bar), real(μtuner.N_var), real(μtuner.N²_bar), real(μtuner.κ_bar),
                     real(κ_fluc), real(κ_min), real(κ_max), real(μtuner.s_bar), imag(μtuner.s_bar), real(μtuner.s_var), imag(μtuner.s_var))
@@ -222,14 +275,37 @@ end
 
 
 @doc raw"""
+    save_hdf5(μtuner::MuTunerLogger, filename::String, filepath::String = "")
+
+Replay the chemical potential tuner to its current state, writing the time series of
+relevant values, the tuner parameters and its current state to an HDF5 file.
+Values are stored at full precision, and complex values are stored as complex numbers.
+
+This function is only available after loading the HDF5 package with `using HDF5`.
+
+# File layout
+
+- `parameters/`: `n0`, `N0`, `beta`, `V`, `u0`, `alpha` and `c`.
+- `state/`: `mu_next`, the chemical potential to use for the next update.
+- `timeseries/`: `t`, `mu`, `N`, `Nsqrd`, `sign`, `mu_bar`, `mu_var`, `N_bar`, `N_var`,
+  `Nsqrd_bar`, `kappa_bar`, `kappa_fluc`, `kappa_min`, `kappa_max`, `sign_bar` and `sign_var`,
+  each with one entry per time step.
+"""
+function save_hdf5 end
+
+
+@doc raw"""
     replay(μtuner::MuTunerLogger{T}) where {T<:AbstractFloat}
 
 Replay the chemical potential tuner to its current state, returning the time series
 for all relevant quantities. Note that this functions allocates all new arrays when
 it returns the time series for various quantities.
 """
-function replay(μtuner::MuTunerLogger{T,S}) where {T<:AbstractFloat, S<:Number}
-    
+function replay(μtuner_in::MuTunerLogger{T,S}) where {T<:AbstractFloat, S<:Number}
+
+    # work on a scratch copy so μtuner_in is never mutated, even if an error occurs
+    μtuner = _scratch_copy(μtuner_in)
+
     # copy existing trajectories
     μ_traj  = copy(μtuner.μ_traj)
     N_traj  = copy(μtuner.N_traj)
@@ -242,11 +318,11 @@ function replay(μtuner::MuTunerLogger{T,S}) where {T<:AbstractFloat, S<:Number}
     # allocate arrays for all quantities to return
     μ_bar_traj  = zeros(T,t_max+1)
     μ_var_traj  = zeros(T,t_max+1)
-    N_bar_traj  = zeros(T,t_max+1)
+    N_bar_traj  = zeros(S,t_max+1)
     N_var_traj  = zeros(T,t_max+1)
     s_bar_traj  = zeros(S,t_max+1)
     s_var_traj  = zeros(S,t_max+1)
-    N²_bar_traj = zeros(T,t_max+1)
+    N²_bar_traj = zeros(S,t_max+1)
     κ_bar_traj  = zeros(T,t_max+1)
     κ_fluc_traj = zeros(T,t_max+1)
     κ_min_traj  = zeros(T,t_max+1)
@@ -284,15 +360,18 @@ end
 @doc raw"""
     update!(
         μtuner::MuTunerLogger{T,S},
-        n::Number, N²::Number, s::S=one(S)
+        n::Number, N²::Number, s::Number=one(S)
     ) where {T<:AbstractFloat, S<:Number}
 
 Update the chemical potential given new measurements of the particle density `n`,
-the total particle number squared `N²`, and the sign `s`.
+the total particle number squared `N²`, and the sign `s`. The sign is converted to
+the logger's sign type `S`, so a real sign (e.g. `1` or `1.0`) can be passed to a
+logger with a complex sign type, but a complex sign with a non-zero imaginary
+part passed to a logger with a real sign type throws an `InexactError`.
 """
 function update!(
     μtuner::MuTunerLogger{T,S},
-    n::Number, N²::Number, s::S=one(S)
+    n::Number, N²::Number, s::Number=one(S)
 ) where {T<:AbstractFloat, S<:Number}
 
     (; μ_tp1, μ_traj, N_traj, s_traj, N²_traj, V) = μtuner
@@ -300,11 +379,18 @@ function update!(
     # calculate ⟨N⟩ = V × ⟨n⟩
     N = V * n
 
+    # convert the new values to the logger's sign type before modifying anything,
+    # so an invalid input (e.g. a complex sign for a real logger) throws an error
+    # without leaving the trajectories with different lengths
+    sₜ   = convert(S, s)
+    sNₜ  = convert(S, s*N)
+    sN²ₜ = convert(S, s*N²)
+
     # record latest values for μ, ⟨s⋅N⟩, s and ⟨s⋅N²⟩
     push!(μ_traj, μ_tp1)
-    push!(s_traj, s)
-    push!(N_traj, s*N)
-    push!(N²_traj, s*N²)
+    push!(s_traj, sₜ)
+    push!(N_traj, sNₜ)
+    push!(N²_traj, sN²ₜ)
 
     # get time step, keeping in mind that it is assumed to index from 0
     t = length(μ_traj) - 1
@@ -481,5 +567,14 @@ function update_forgetful_mv(x::AbstractVector{T}, x̄ₜ::T, V̄ₜ::T, c::E) w
 end
 
 update_forgetful_mv(; x, x̄ₜ, V̄ₜ, c) = update_forgetful_mv(x, x̄ₜ, V̄ₜ, c)
+
+# if save_hdf5 is called before HDF5 has been loaded, explain how to fix it
+function __init__()
+    Base.Experimental.register_error_hint(MethodError) do io, exc, argtypes, kwargs
+        if exc.f === save_hdf5 && isnothing(Base.get_extension(MuTuner, :MuTunerHDF5Ext))
+            print(io, "\nsave_hdf5 requires the HDF5 package. Load it with `using HDF5` and try again.")
+        end
+    end
+end
 
 end

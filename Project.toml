@@ -1,13 +1,20 @@
 name = "MuTuner"
 uuid = "206a444d-62d4-4bef-89ca-f2a4a27f2209"
 authors = ["Benjamin Cohen-Stead <benwcs@gmail.com>"]
-version = "1.2.6"
+version = "1.2.7"
 
 [deps]
 Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 
+[weakdeps]
+HDF5 = "f67ccb44-e63f-5c2f-98bd-6dc0ccc4ba2f"
+
+[extensions]
+MuTunerHDF5Ext = "HDF5"
+
 [compat]
-julia = "1.7"
+HDF5 = "0.17"
+julia = "1.9"
 Printf = "1.7"
 
 [extras]
